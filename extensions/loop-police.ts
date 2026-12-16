@@ -483,10 +483,18 @@ export default function (pi: ExtensionAPI) {
       }
       const survivor = loopStream === "thinking" ? prefix : extractThinking(event.message);
       if (survivor) lastThinking = survivor;
-      pi.sendMessage(
-        { customType: "loop-police", content: withSuffix(advice), display: true },
-        { triggerTurn: true }
-      );
+      // Defer the recovery message to agent_settled. Sending it now would
+      // steer it into the still-streaming (aborting) run's steering queue,
+      // and the agent loop's abort path returns without draining that queue
+      // — the session would go idle with the advice stranded and no recovery
+      // turn ever starting. During agent_settled, pi defers triggerTurn
+      // sends to _deferredSettledActions and starts the run afterwards.
+      // One-shot: the next settle after this message_end is this run's.
+      const recovery = { customType: "loop-police", content: withSuffix(advice), display: true };
+      const unsubSettled = pi.on("agent_settled", () => {
+        unsubSettled();
+        pi.sendMessage(recovery, { triggerTurn: true });
+      });
       return { message: cleaned };
     }
 
